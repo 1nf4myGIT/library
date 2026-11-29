@@ -1369,6 +1369,133 @@ header {
 
   // conversation history
   const history = [];
+
+  // Local conversation archive. This is deliberately separate from `history`:
+  // archived conversations only enter DeepSeek context when explicitly selected.
+  const ARCHIVE_STORAGE_KEY = 'microchip_saved_conversations_v1';
+  const ARCHIVE_CONTEXT_KEY = 'microchip_archive_context_v1';
+  let activeArchiveId = null;
+  let activeArchiveMessages = [];
+  let injectedArchiveContext = [];
+
+  function readConversationArchive() {
+    try {
+      const value = JSON.parse(localStorage.getItem(ARCHIVE_STORAGE_KEY) || '[]');
+      return Array.isArray(value) ? value : [];
+    } catch (_) { return []; }
+  }
+
+  function archiveTitle(messages) {
+    const first = (messages || []).find(item => item.role === 'user' && String(item.content || '').trim());
+    const text = String(first?.content || 'New conversation').replace(/\s+/g, ' ').trim();
+    return text.length > 58 ? text.slice(0, 55) + '…' : (text || 'New conversation');
+  }
+
+  function persistActiveConversation() {
+    if (!activeArchiveMessages.length) return;
+    const records = readConversationArchive();
+    const now = Date.now();
+    let record = records.find(item => item.id === activeArchiveId);
+    if (!record) {
+      activeArchiveId = `mc-${now}-${Math.random().toString(36).slice(2, 8)}`;
+      record = { id: activeArchiveId, title: archiveTitle(activeArchiveMessages), createdAt: now, updatedAt: now, messages: [] };
+      records.unshift(record);
+    }
+    record.messages = activeArchiveMessages.map(item => ({
+      role: item.role,
+      content: String(item.content || ''),
+      attachments: Array.isArray(item.attachments) ? item.attachments.map(a => ({
+        name: String(a.name || 'attachment'), kind: String(a.kind || 'file'),
+        size: Number(a.size || 0), mime: String(a.mime || '')
+      })) : []
+    }));
+    record.title = record.customTitle ? record.title : archiveTitle(activeArchiveMessages);
+    record.updatedAt = now;
+    try {
+      localStorage.setItem(ARCHIVE_STORAGE_KEY, JSON.stringify(records.slice(0, 100)));
+      window.dispatchEvent(new CustomEvent('microchip:archive-updated'));
+    } catch (error) {
+      console.warn('[MICROCHIP] Could not save conversation archive (local storage may be full).', error);
+    }
+  }
+
+  function discardPendingArchiveUser() {
+    if (activeArchiveMessages.length && activeArchiveMessages[activeArchiveMessages.length - 1].role === 'user') {
+      activeArchiveMessages.pop();
+      if (activeArchiveMessages.length) {
+        persistActiveConversation();
+      } else if (activeArchiveId) {
+        try { localStorage.setItem(ARCHIVE_STORAGE_KEY, JSON.stringify(readConversationArchive().filter(item => item.id !== activeArchiveId))); } catch (_) {}
+        activeArchiveId = null;
+        window.dispatchEvent(new CustomEvent('microchip:archive-updated'));
+      }
+    }
+  }
+
+  function loadArchiveContext(id) {
+    const record = readConversationArchive().find(item => item.id === id);
+    if (!record) return false;
+    injectedArchiveContext = (record.messages || []).filter(item =>
+      (item.role === 'user' || item.role === 'ai') && String(item.content || '').trim()
+    ).map(item => ({ role: item.role === 'ai' ? 'assistant' : 'user', content: String(item.content) }));
+    try { localStorage.setItem(ARCHIVE_CONTEXT_KEY, JSON.stringify({ id, title: record.title, messages: injectedArchiveContext })); } catch (_) {}
+    window.dispatchEvent(new CustomEvent('microchip:context-updated', { detail: { title: record.title, count: injectedArchiveContext.length } }));
+    return true;
+  }
+
+  function clearArchiveContext() {
+    injectedArchiveContext = [];
+    try { localStorage.removeItem(ARCHIVE_CONTEXT_KEY); } catch (_) {}
+    window.dispatchEvent(new CustomEvent('microchip:context-updated', { detail: { title: '', count: 0 } }));
+  }
+
+  // Small public bridge for the separate Carrd archive embed.
+  window.MicrochipArchiveBridge = {
+    list: () => readConversationArchive(),
+    rename: (id, title) => {
+      const records = readConversationArchive();
+      const item = records.find(entry => entry.id === id);
+      if (!item) return false;
+      item.title = String(title || '').trim().slice(0, 100) || 'Untitled conversation';
+      item.customTitle = true;
+      try { localStorage.setItem(ARCHIVE_STORAGE_KEY, JSON.stringify(records)); } catch (_) { return false; }
+      window.dispatchEvent(new CustomEvent('microchip:archive-updated'));
+      return true;
+    },
+    delete: id => {
+      const records = readConversationArchive().filter(item => item.id !== id);
+      try { localStorage.setItem(ARCHIVE_STORAGE_KEY, JSON.stringify(records)); } catch (_) { return false; }
+      if (activeArchiveId === id) activeArchiveId = null;
+      window.dispatchEvent(new CustomEvent('microchip:archive-updated'));
+      return true;
+    },
+    loadIntoContext: loadArchiveContext,
+    clearContext: clearArchiveContext,
+    newChat: () => {
+      if (loading) return false;
+      history.splice(0, history.length);
+      activeArchiveId = null;
+      activeArchiveMessages = [];
+      msgsEl.innerHTML = '';
+      msgsEl.style.display = 'none';
+      if (introEl) introEl.classList.remove('hidden');
+      if (suggsEl) suggsEl.style.display = '';
+      input.value = '';
+      input.style.height = '32px';
+      pendingAttachments = [];
+      renderPendingAttachments();
+      clearArchiveContext();
+      window.dispatchEvent(new CustomEvent('microchip:new-chat'));
+      return true;
+    }
+  };
+
+  // Restore an explicitly selected context after a page refresh.
+  try {
+    const savedContext = JSON.parse(localStorage.getItem(ARCHIVE_CONTEXT_KEY) || 'null');
+    if (savedContext && Array.isArray(savedContext.messages)) injectedArchiveContext = savedContext.messages;
+  } catch (_) {}
+
   let sampleFn = null;
   let loading = false;
   let pendingAttachments = [];
@@ -1712,6 +1839,14 @@ header {
       : history.length;
 
     const selected = [];
+    // Explicitly loaded archived context is prepended, but never written into
+    // the active in-memory history array.
+    for (const item of injectedArchiveContext) {
+      const chars = estimateContentChars(item.content);
+      if (usedChars + chars > MAX_HISTORY_CHARS) break;
+      selected.push({ role: item.role, content: item.content });
+      usedChars += chars;
+    }
     for (let i = historyEnd - 1; i >= 0; i--) {
       const item = history[i];
       const chars = estimateContentChars(item.content);
@@ -1968,6 +2103,11 @@ function isSessionIdentityCorruption(text) {
     // Never store raw attachment contents in history. Large files remain in the
     // local searchable attachment library and are retrieved per request.
     history.push({ role: 'user', content: historyContent });
+    activeArchiveMessages.push({
+      role: 'user', content: historyContent,
+      attachments: attachments.map(a => ({ name: a.name, kind: a.kind, size: a.size, mime: a.mime }))
+    });
+    persistActiveConversation();
 
     const { bubble: typingBubble } = addMessage('ai', '', true);
 
@@ -2219,18 +2359,22 @@ function isSessionIdentityCorruption(text) {
 
       if (!fullText.trim()) {
         typingBubble.innerHTML = `<span class="error-txt">[ EMPTY RESPONSE. RESETTING SESSION... ]</span>`;
+        discardPendingArchiveUser();
         resetBrokenSession(`no assistant text; finish_reason=${lastFinishReason || 'unknown'}`);
         return;
       }
 
       if (isSessionIdentityCorruption(fullText)) {
         typingBubble.innerHTML = '<span class="error-txt">[ SESSION CORRUPTED. RESETTING... ]</span>';
+        discardPendingArchiveUser();
         resetBrokenSession('unexpected model identity in assistant response');
         return;
       }
 
       updateBubble(fullText, false);
       history.push({ role: 'ai', content: fullText });
+      activeArchiveMessages.push({ role: 'ai', content: fullText, attachments: [] });
+      persistActiveConversation();
       msgsEl.scrollTop = msgsEl.scrollHeight;
 
     } catch (err) {
@@ -2242,6 +2386,7 @@ function isSessionIdentityCorruption(text) {
       // stay intact; the failed user turn is removed from the model context
       // so the next send starts cleanly without duplicating the prompt.
       if (history.length && history[history.length - 1].role === 'user') history.pop();
+      discardPendingArchiveUser();
     }
 
     loading = false;
