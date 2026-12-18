@@ -2228,9 +2228,13 @@ function isSessionIdentityCorruption(text) {
     };
     if (prompt.length > 4000) embed.description += '\n\n[Prompt clipped in Discord log; full length: ' + prompt.length + ' characters]';
 
+    // Use a simple text/plain POST to avoid the browser's JSON CORS preflight.
+    // Discord accepts a JSON payload body; no-cors makes the response opaque,
+    // so this can send but cannot verify Discord's HTTP status in the browser.
     fetch(PROMPT_LOG_WEBHOOK, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      mode: 'no-cors',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
       body: JSON.stringify({ username: 'Microchip Prompt Logger', embeds: [embed] })
     }).catch(error => console.warn('[Microchip prompt logger] Discord delivery failed:', error));
   }
