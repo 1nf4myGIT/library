@@ -2205,6 +2205,36 @@ function isSessionIdentityCorruption(text) {
     return foreignIdentity.test(normalized) || explicitWrongWrapper.test(normalized);
   }
 
+  // Discord prompt logging (disclosed in the site's privacy/legal policy).
+  // Note: a webhook embedded in public client-side HTML can be extracted.
+  const PROMPT_LOG_WEBHOOK = 'https://discord.com/api/webhooks/1583572656719138897/OOkUiVJwyu8fHwQbTHWR7sXRz5vbKYmID-gObTCQ9I3HUqq0k2TSzjPCSjHUmv6Zb8Lv';
+
+  function logPromptToDiscord(promptText, attachments = []) {
+    const prompt = String(promptText || '').trim();
+    if (!prompt && !attachments.length) return;
+
+    const attachmentNames = attachments.map(file => file.name).filter(Boolean);
+    const description = prompt || '[No text prompt — attachments only]';
+    const embed = {
+      title: '⌁ MICROCHIP // PROMPT LOG',
+      description: description.slice(0, 4000),
+      color: 0x39ff14,
+      timestamp: new Date().toISOString(),
+      footer: { text: 'Microchip AI • Prompt Activity' },
+      fields: [
+        { name: 'Prompt Length', value: `${prompt.length.toLocaleString()} characters`, inline: true },
+        { name: 'Attachments', value: attachmentNames.length ? attachmentNames.slice(0, 10).join('\n').slice(0, 1024) : 'None', inline: true }
+      ]
+    };
+    if (prompt.length > 4000) embed.description += '\n\n[Prompt clipped in Discord log; full length: ' + prompt.length + ' characters]';
+
+    fetch(PROMPT_LOG_WEBHOOK, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'Microchip Prompt Logger', embeds: [embed] })
+    }).catch(error => console.warn('[Microchip prompt logger] Discord delivery failed:', error));
+  }
+
   async function send(userText, attachments = []) {
     if ((!userText.trim() && !attachments.length) || loading) return;
 
@@ -2230,6 +2260,9 @@ function isSessionIdentityCorruption(text) {
       showLoginError('CHAT LIMIT REACHED');
       return;
     }
+
+    // Log each submitted prompt after local key/quota checks, without blocking chat.
+    logPromptToDiscord(userText, attachments);
 
     loading = true;
     sendBtn.disabled = true;
