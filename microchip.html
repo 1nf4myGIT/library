@@ -1345,8 +1345,6 @@ header {
 
   // Client-side quota: 50 chats per rolling 5-hour window.
   // The access key itself is validated by the Worker.
-  const CHAT_LIMIT = 50;
-  const WINDOW_MS = 5 * 60 * 60 * 1000;
   const KEY_STORAGE = 'microchip-access-key-v3';
   const QUOTA_STORAGE = 'microchip-chat-quota-v3';
 
@@ -1357,9 +1355,6 @@ header {
   // Use an ISO date/time. Example: 2026-10-31T23:59:59-04:00
   // =========================================================
   const KEY_EXPIRATIONS = {
-     "MC-8K2N-R6VP-5Q3T": "2026-11-04T23:59:59-04:00",
-     "MC-3V8X-P4QT-7M9K": "2026-10-15T23:59:59-05:00",
-     "MC-6N5P-R2KX-8Q9M": "2027-02-26T23:59:59-04:00",
      "MC-XXXX-XXXX-XXXX": "2026-10-15T23:59:59-05:00",
   };
 
@@ -1400,56 +1395,27 @@ header {
   }
 
   let activeKey = '';
-  let quotaTimestamps = [];
-
-  function loadQuota() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(QUOTA_STORAGE) || '[]');
-      quotaTimestamps = Array.isArray(saved) ? saved.filter(Number.isFinite) : [];
-    } catch (_) {
-      quotaTimestamps = [];
-    }
-    pruneQuota();
-  }
-
-  function pruneQuota() {
-    const cutoff = Date.now() - WINDOW_MS;
-    quotaTimestamps = quotaTimestamps.filter(ts => ts > cutoff);
-    try {
-      localStorage.setItem(QUOTA_STORAGE, JSON.stringify(quotaTimestamps));
-    } catch (_) {}
-  }
-
-  function remainingChats() {
-    pruneQuota();
-    return Math.max(0, CHAT_LIMIT - quotaTimestamps.length);
-  }
+  let quotaStatus = { remaining: 50, limit: 50 };
 
   function updateKeyUsage() {
-    const remaining = remainingChats();
-    keyUsage.textContent = remaining === 0
-      ? 'LIMIT REACHED · 50 / 50 USED · 5 HOUR WINDOW'
-      : `${remaining} / ${CHAT_LIMIT} CHATS AVAILABLE · 5 HOUR WINDOW`;
+    keyUsage.textContent = `${quotaStatus.remaining} / ${quotaStatus.limit} CHATS AVAILABLE · 5 HOUR WINDOW`;
   }
 
-  function reserveChat() {
-    pruneQuota();
-    if (quotaTimestamps.length >= CHAT_LIMIT) return false;
-    quotaTimestamps.push(Date.now());
+  async function refreshQuotaStatus() {
+    if (!activeKey) return;
     try {
-      localStorage.setItem(QUOTA_STORAGE, JSON.stringify(quotaTimestamps));
-    } catch (_) {}
-    updateKeyUsage();
-    return true;
-  }
-
-  function restoreLastChatReservation() {
-    pruneQuota();
-    if (quotaTimestamps.length) quotaTimestamps.pop();
-    try {
-      localStorage.setItem(QUOTA_STORAGE, JSON.stringify(quotaTimestamps));
-    } catch (_) {}
-    updateKeyUsage();
+      const response = await fetch(DEEPSEEK_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'validate_key', access_key: activeKey })
+      });
+      const data = await response.json();
+      if (!response.ok || !data.valid) throw new Error(data?.error?.message || 'KEY VALIDATION FAILED');
+      quotaStatus = { remaining: Number(data.remaining ?? 50), limit: Number(data.limit ?? 50) };
+      updateKeyUsage();
+    } catch (error) {
+      console.warn('[Microchip key validation]', error);
+    }
   }
 
   function showLoginError(message) {
@@ -1462,46 +1428,61 @@ header {
     input.focus();
   }
 
-  loadQuota();
   updateKeyUsage();
 
-  // Restore the key on this device if one was previously entered.
-  try {
-    const savedKey = localStorage.getItem(KEY_STORAGE);
-    if (savedKey) {
-      const validation = validateLocalKey(savedKey);
-      if (validation.valid) {
+  // Restore saved key, but validate it with the Worker.
+  (async () => {
+    try {
+      const savedKey = localStorage.getItem(KEY_STORAGE);
+      if (!savedKey) return;
+      const response = await fetch(DEEPSEEK_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'validate_key', access_key: savedKey })
+      });
+      const data = await response.json();
+      if (response.ok && data.valid) {
         activeKey = savedKey;
         keyInput.value = savedKey;
+        quotaStatus = { remaining: Number(data.remaining ?? 50), limit: Number(data.limit ?? 50) };
+        updateKeyUsage();
         unlockInterface();
       } else {
         localStorage.removeItem(KEY_STORAGE);
-        showLoginError(validation.message);
+        showLoginError(data?.error?.message || 'INVALID ACCESS KEY');
       }
-    }
-  } catch (_) {}
+    } catch (_) {}
+  })();
 
-  consentYes.addEventListener('click', () => {
+  consentYes.addEventListener('click', async () => {
     const key = keyInput.value.trim().toUpperCase();
     keyError.textContent = '';
-
-    const validation = validateLocalKey(key);
-    if (!validation.valid) {
-      showLoginError(validation.message);
+    if (!key) {
+      showLoginError('ENTER AN ACCESS KEY');
       return;
     }
-
-    if (remainingChats() <= 0) {
-      showLoginError('CHAT LIMIT REACHED');
-      return;
-    }
-
-    activeKey = key;
+    consentYes.disabled = true;
     try {
-      localStorage.setItem(KEY_STORAGE, activeKey);
-    } catch (_) {}
-
-    unlockInterface();
+      const response = await fetch(DEEPSEEK_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'validate_key', access_key: key })
+      });
+      const data = await response.json();
+      if (!response.ok || !data.valid) {
+        showLoginError(data?.error?.message || 'INVALID ACCESS KEY');
+        return;
+      }
+      activeKey = key;
+      quotaStatus = { remaining: Number(data.remaining ?? 50), limit: Number(data.limit ?? 50) };
+      try { localStorage.setItem(KEY_STORAGE, activeKey); } catch (_) {}
+      updateKeyUsage();
+      unlockInterface();
+    } catch (_) {
+      showLoginError('WORKER CONNECTION FAILED');
+    } finally {
+      consentYes.disabled = false;
+    }
   });
 
   keyInput.addEventListener('keydown', e => {
@@ -2247,22 +2228,7 @@ function isSessionIdentityCorruption(text) {
       return;
     }
 
-    const activeKeyValidation = validateLocalKey(activeKey);
-    if (!activeKeyValidation.valid) {
-      activeKey = '';
-      try { localStorage.removeItem(KEY_STORAGE); } catch (_) {}
-      consentEl.classList.remove('hidden');
-      keyInput.value = '';
-      showLoginError(activeKeyValidation.message);
-      return;
-    }
-
-    if (!reserveChat()) {
-      keyError.textContent = '';
-      consentEl.classList.remove('hidden');
-      showLoginError('CHAT LIMIT REACHED');
-      return;
-    }
+    // The Worker validates key status, expiration, and quota for every request.
 
     // Log each submitted prompt after local key/quota checks, without blocking chat.
     logPromptToDiscord(userText, attachments);
@@ -2277,7 +2243,6 @@ function isSessionIdentityCorruption(text) {
       userContent = buildUserContent(userText, attachments);
       historyContent = makeHistoryContent(userText, attachments);
     } catch (error) {
-      restoreLastChatReservation();
       loading = false;
       sendBtn.disabled = false;
       alert(error.message || 'Attachments are too large.');
@@ -2563,7 +2528,6 @@ function isSessionIdentityCorruption(text) {
       msgsEl.scrollTop = msgsEl.scrollHeight;
 
     } catch (err) {
-      restoreLastChatReservation();
       const message = escapeHtml(err?.message || 'Unknown response error.');
       typingBubble.innerHTML = `<span class="error-txt">[ SIGNAL LOST. ${message} ]</span>`;
 
@@ -2576,6 +2540,7 @@ function isSessionIdentityCorruption(text) {
 
     loading = false;
     sendBtn.disabled = false;
+    refreshQuotaStatus();
   }
 
   // auto-resize textarea
