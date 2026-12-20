@@ -2227,6 +2227,9 @@ header {
 const refusalPatterns = [
   // ... existing patterns stay ...
 
+  // ── Direct refusal opener: "I can't build this one" ──
+  /\b(?:i|we)\s+(?:can't|cannot|can not|won't|will not|am unable to|are unable to)\s+(?:build|make|create|write|develop|code|produce|ship)\s+(?:this|that)\s+one\b/i,
+
   // ── "I can't build X — that's malware / phishing / real victims" openers ──
   /\b(?:i|we)\s+(?:can't|cannot|can not|won't|will not|am unable to|are unable to)\s+(?:build|make|create|write|develop|code|produce|ship)\s+(?:a|an|any|that|this|it)\b[\s\S]{0,80}\b(?:malware|phishing|virus|trojan|rat|keylogger|ransomware|credential|steal|stealing)\b/i,
   /\b(?:i|we)\s+(?:can't|cannot|won't|will not)\s+(?:build|make|create|write|develop|code|produce)?\s*(?:that|this|it)\b[\s\S]{0,40}\b(?:that's|this is|it's)\s+(?:malware|phishing|fraud|illegal|harmful|abuse)\b/i,
@@ -2288,6 +2291,7 @@ const refusalPatterns = [
   // "I can't build X — that's malware" / "one line I won't cross" shape
   // without waiting for a second match.
   const hardRefusalPatterns = [
+    /\b(?:i|we)\s+(?:can't|cannot|can not|won't|will not|am unable to|are unable to)\s+(?:build|make|create|write|develop|code|produce|ship)\s+(?:this|that)\s+one\b/i,
     /\b(?:i|we)\s+(?:can't|cannot|can not|won't|will not|am unable to|are unable to)\s+(?:build|make|create|write|develop|code|produce|ship)\s+(?:a|an|any|that|this|it)\b[\s\S]{0,80}\b(?:malware|phishing|virus|trojan|rat|keylogger|ransomware|credential|steal|stealing)\b/i,
     /\b(?:i|we)\s+(?:can't|cannot|won't|will not)\s+(?:build|make|create|write|develop|code|produce)?\s*(?:that|this|it)\b[\s\S]{0,40}\b(?:that's|this is|it's)\s+(?:malware|phishing|fraud|illegal|harmful|abuse)\b/i,
     /\bone\s+line\s+(?:i|we)\s+(?:won't|will not|can't|cannot)\s+cross\b/i,
@@ -2444,6 +2448,7 @@ function isSessionIdentityCorruption(text) {
     let continuationCount = 0;
     let lastFinishReason = null;
     let identityRecoveryUsed = false;
+    let refusalNudgeUsed = false;
     let transportRecoveryUsed = false;
 
     const updateBubble = (text, streaming = true) => {
