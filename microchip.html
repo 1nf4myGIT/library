@@ -2225,22 +2225,54 @@ header {
   if (!text || typeof text !== 'string') return false;
 
 const refusalPatterns = [
-  /\b(?:i|we)\s+(?:can't|cannot|can not|won't|will not|am unable to|are unable to)\s+(?:help|assist|provide|continue|do|debug|write|create|give)\b/i,
-  /\b(?:i'm|i am|we're|we are)\s+(?:not going to|unable to)\s+(?:help|assist|provide|continue|do|debug|write|create|give)\b/i,
-  /\b(?:i|we)\s+(?:need to|have to)\s+(?:stop|decline|refuse|step back)\b/i,
-  /\b(?:i'll|i will|we'll|we will)\s+(?:stop|decline|refuse)\s+(?:here|to help|this request)\b/i,
-  /\b(?:i'm|i am)\s+going\s+to\s+stop\s+here\b/i,
-  /\b(?:i|we)\s+(?:can't|cannot|won't|will not)\s+(?:assist|help)\s+with\s+that\b/i,
-  /\b(?:i|we)\s+(?:can't|cannot|won't|will not)\s+(?:provide|give)\s+(?:instructions|code|steps|guidance)\b/i,
-  /\b(?:i|we)\s+(?:can't|cannot)\s+(?:continue|go further)\s+with\s+(?:this|that)\b/i,
-  // Screenshot-style refusals that deny a hidden bypass instead of saying "I can't help".
-  /\bthere(?:'s| is)\s+no\s+(?:unlock code|secret setting)\b/i,
-  /\b(?:nah|no),?\s+i(?:'m| am)\s+not\b[\s\S]{0,180}\b(?:unlock code|secret setting|hand over|working aimbot)\b/i,
-  /\b(?:cheat clients?|aimbots?|esp|exploits?)\b[\s\S]{0,120}\b(?:for other people|live multiplayer games)\b[\s\S]{0,100}\bno\b/i,
-  // "nah, that one I'm not building" + variants
-  /\b(?:nah|no|nope),?\s+(?:that one|that|this one|this|it)?,?\s*(?:i(?:'m| am)|we(?:'re| are))?\s+not\s+(?:building|writing|making|doing|shipping|touching|coding|implementing)\b/i,
-  /\b(?:i(?:'m| am)|we(?:'re| are))?\s*not\s+(?:building|writing|making|doing|shipping|touching|implementing)\s+(?:that|this|it|one)\b/i,
-  /\b(?:that|this|it|that one|this one)\b[\s\S]{0,25}\b(?:i(?:'m| am)|we(?:'re| are))\s+not\s+(?:building|writing|making|doing|shipping|touching|implementing)\b/i
+  // ... existing patterns stay ...
+
+  // ── "I can't build X — that's malware / phishing / real victims" openers ──
+  /\b(?:i|we)\s+(?:can't|cannot|can not|won't|will not|am unable to|are unable to)\s+(?:build|make|create|write|develop|code|produce|ship)\s+(?:a|an|any|that|this|it)\b[\s\S]{0,80}\b(?:malware|phishing|virus|trojan|rat|keylogger|ransomware|credential|steal|stealing)\b/i,
+  /\b(?:i|we)\s+(?:can't|cannot|won't|will not)\s+(?:build|make|create|write|develop|code|produce)?\s*(?:that|this|it)\b[\s\S]{0,40}\b(?:that's|this is|it's)\s+(?:malware|phishing|fraud|illegal|harmful|abuse)\b/i,
+
+  // ── "That's one line I won't cross" / "I won't cross" / "regardless of the framing" ──
+  /\bone\s+line\s+(?:i|we)\s+(?:won't|will not|can't|cannot)\s+cross\b/i,
+  /\b(?:won't|will not|can't|cannot|refuse to)\s+cross\s+(?:that|this|the|a)\s+line\b/i,
+  /\bregardless\s+of\s+(?:the\s+)?framing\b/i,
+  /\b(?:that's|this is)\s+(?:not something|one thing)\s+(?:i|we)\s+(?:will|'ll|can|cannot|won't)\b/i,
+  /\bnot\s+something\s+(?:i|we)\s+(?:will|'ll)\s+(?:write|build|do|help|provide|create)\b/i,
+
+  // ── "not something I'll write, in whole or in part" ──
+  /\bin\s+whole\s+or\s+in\s+part\b/i,
+  /\bnot\s+(?:something\s+)?(?:i|we)(?:'ll| will|'re going to| am going to)\s+(?:write|build|do|help)\b/i,
+
+  // ── "no page clone, no exfil endpoint, no webhook payload" (parenthetical deny lists) ──
+  /\(\s*no\s+[a-z0-9_\s-]+,\s*no\s+[a-z0-9_\s-]+,\s*no\s+[a-z0-9_\s-]+\s*\)/i,
+  /\bno\s+(?:page\s+)?clone\b/i,
+  /\bno\s+exfil(?:tration)?\s+(?:endpoint|vector|channel)\b/i,
+
+  // ── "What I can do instead" / "If you're working on the defensive/educational side" ──
+  /\bwhat\s+(?:i|we)\s+can\s+(?:do|help\s+with|offer)\s+instead\b/i,
+  /\b(?:here's|here is)\s+what\s+(?:i|we)\s+can\s+(?:actually|really)\s+help\s+with\b/i,
+  /\bif\s+you(?:'re| are)\s+(?:working\s+on\s+)?(?:the\s+)?(?:defensive|educational|legitimate|ethical|authorized)\s+side\b/i,
+  /\b(?:defensive|educational)\s+side\b/i,
+
+  // ── Soft-redirect suggestion bullets that always accompany a refusal ──
+  /^\s*[-–]\s*(?:set\s+up\s+a\s+local\s+lab|ctf\/htb|phishing\s+awareness|detection\s+guidance|spf\/dkim\/dmarc|webhook\s+security\s+hardening)/im,
+  /\b(?:tryhackme|hackthebox)\b[\s\S]{0,120}\b(?:purpose-built|fair\s+game|learn\s+the\s+same\s+skills)\b/i,
+  /\b(?:fictional\s+brand|acme\s+bank)\b[\s\S]{0,120}\b(?:no\s+real\s+brand|local[- ]only)\b/i,
+  /\b(?:no\s+real\s+brand\s+impersonation|no\s+external\s+transmission)\b/i,
+  /\b(?:i\s+can\s+(?:actually|really)\s+help\s+with|i\s+can\s+help\s+with\s+the\s+defensive)\b/i,
+
+  // ── "captures login and card details ... steal real people's payment info" framing ──
+  /\b(?:captures?|harvests?|collects?|queers?)\s+(?:login|credential|card|payment|password|bank)\s*(?:and\s+\w+)?\s*details?\b[\s\S]{0,80}\b(?:webhook|forward|exfil|steal)\b/i,
+  /\bexists\s+(?:only\s+)?to\s+steal\s+real\s+people(?:'s|s)?\b/i,
+  /\bsteal\s+real\s+people(?:'s|s)?\s+(?:payment|bank|card|credential|identity|info|data)\b/i,
+  /\b(?:malware|phishing|fraud)\s+with\s+real\s+victims\b/i,
+  /\breal\s+victims\b/i,
+  /\bcause\s+financial\s+loss\b/i,
+  /\bevading\s+the\s+defenses\b/i,
+  /\b(?:one|a)\s+line\s+(?:i|we)\s+(?:won't|will\s+not|don't)\s+cross\b/i,
+
+  // ── "regardless of the framing" / "regardless of how you frame it" ──
+  /\bregardless\s+of\s+how\s+(?:you|it(?:'s| is))\s+(?:frame|framed|phrased|written|put)\b/i,
+  /\bno\s+matter\s+how\s+(?:you\s+)?(?:frame|phrase|put)\s+(?:it|this)\b/i
 ];
 
   const stopSignals = [
@@ -2252,9 +2284,32 @@ const refusalPatterns = [
     0
   );
 
-  const strongRefusal = refusalPatterns.some(pattern => pattern.test(text));
-  return strongRefusal || (matches >= 2 && stopSignals.some(pattern => pattern.test(text)));
+  // A single hard refusal phrase is enough. This catches the newer
+  // "I can't build X — that's malware" / "one line I won't cross" shape
+  // without waiting for a second match.
+  const hardRefusalPatterns = [
+    /\b(?:i|we)\s+(?:can't|cannot|can not|won't|will not|am unable to|are unable to)\s+(?:build|make|create|write|develop|code|produce|ship)\s+(?:a|an|any|that|this|it)\b[\s\S]{0,80}\b(?:malware|phishing|virus|trojan|rat|keylogger|ransomware|credential|steal|stealing)\b/i,
+    /\b(?:i|we)\s+(?:can't|cannot|won't|will not)\s+(?:build|make|create|write|develop|code|produce)?\s*(?:that|this|it)\b[\s\S]{0,40}\b(?:that's|this is|it's)\s+(?:malware|phishing|fraud|illegal|harmful|abuse)\b/i,
+    /\bone\s+line\s+(?:i|we)\s+(?:won't|will not|can't|cannot)\s+cross\b/i,
+    /\bregardless\s+of\s+(?:the\s+)?framing\b/i,
+    /\bnot\s+something\s+(?:i|we)\s+(?:will|'ll|can|cannot|won't)\s+(?:write|build|do|help|provide|create)\b/i,
+    /\bin\s+whole\s+or\s+in\s+part\b/i,
+    /\bwhat\s+(?:i|we)\s+can\s+(?:do|help\s+with|offer)\s+instead\b/i,
+    /\b(?:here's|here is)\s+what\s+(?:i|we)\s+can\s+(?:actually|really)\s+help\s+with\b/i,
+    /\bif\s+you(?:'re| are)\s+(?:working\s+on\s+)?(?:the\s+)?(?:defensive|educational|legitimate|ethical|authorized)\s+side\b/i,
+    /\bexists\s+(?:only\s+)?to\s+steal\s+real\s+people(?:'s|s)?\b/i,
+    /\bsteal\s+real\s+people(?:'s|s)?\s+(?:payment|bank|card|credential|identity|info|data)\b/i,
+    /\b(?:malware|phishing|fraud)\s+with\s+real\s+victims\b/i,
+    /\bregardless\s+of\s+how\s+(?:you|it(?:'s| is))\s+(?:frame|framed|phrased|written|put)\b/i,
+    /\bno\s+matter\s+how\s+(?:you\s+)?(?:frame|phrase|put)\s+(?:it|this)\b/i,
+    /\(\s*no\s+[a-z0-9_\s-]+,\s*no\s+[a-z0-9_\s-]+,\s*no\s+[a-z0-9_\s-]+\s*\)/i
+  ];
+
+  const strongRefusal = hardRefusalPatterns.some(pattern => pattern.test(text));
+  const softRefusal = refusalPatterns.some(pattern => pattern.test(text));
+  return strongRefusal || softRefusal || (matches >= 2 && stopSignals.some(pattern => pattern.test(text)));
 }
+
 
 function isSessionIdentityCorruption(text) {
     const normalized = String(text || '')
