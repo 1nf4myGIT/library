@@ -2313,7 +2313,7 @@ function isSessionIdentityCorruption(text) {
     return explicit.test(q) || current.test(q) || (question.test(q) && q.length > 35);
   }
 
-  async function fetchJson(url, options = {}, timeoutMs = 9000) {
+  async function fetchJson(url, options = {}, timeoutMs = 4500) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -2336,7 +2336,7 @@ function isSessionIdentityCorruption(text) {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Tavily-Access-Mode': 'keyless' },
             body: JSON.stringify({ query: q, max_results: 5, search_depth: 'basic', include_answer: false })
-          }, 12000);
+          }, 5000);
           const results = (data.results || []).slice(0, 5).map(r =>
             `TITLE: ${r.title || 'Untitled'}\nURL: ${r.url || ''}\nSNIPPET: ${String(r.content || '').slice(0, 900)}\nSOURCE: General web search (Tavily)`
           );
@@ -2407,6 +2407,11 @@ function isSessionIdentityCorruption(text) {
     sendBtn.disabled = true;
     suggsEl.style.display = 'none';
 
+    // Render the user's turn immediately. Previously automatic web search ran
+    // before this, making SEND appear unresponsive while remote sources loaded.
+    addMessage('user', userText, false, attachments);
+    const { bubble: earlyTypingBubble } = addMessage('ai', '…', true);
+
     let userContent;
     let historyContent;
     let enrichedText = userText;
@@ -2432,7 +2437,6 @@ function isSessionIdentityCorruption(text) {
       return;
     }
 
-    addMessage('user', userText, false, attachments);
     // Never store raw attachment contents in history. Large files remain in the
     // local searchable attachment library and are retrieved per request.
     history.push({ role: 'user', content: historyContent });
@@ -2442,7 +2446,7 @@ function isSessionIdentityCorruption(text) {
     });
     persistActiveConversation();
 
-    const { bubble: typingBubble } = addMessage('ai', '', true);
+    const typingBubble = earlyTypingBubble;
 
     // DeepSeek's context is 1M tokens. Keep individual generations reasonable,
     // then automatically continue if the model reports finish_reason="length".
