@@ -1359,7 +1359,7 @@ header {
       <button class="attach-btn" id="attach-btn" type="button" title="Attach files">+</button>
       <button class="web-search-btn" id="web-search-btn" type="button" aria-pressed="false" title="Search the web and add results to Microchip context">⌕ WEB</button>
       <textarea id="user-input" placeholder="execute command..." rows="1"></textarea>
-      <button id="send-btn">SEND</button>
+      <button id="send-btn" type="button">SEND</button>
     </div>
   </div>
 </div>
@@ -2421,7 +2421,12 @@ function isSessionIdentityCorruption(text) {
       if (runWebSearch) {
         const searchBubble = addMessage('ai', webSearchEnabled && !autoSearch ? '⌕ Searching the web (manual)…' : '⌕ Auto-searching the web…', false);
         try {
-          const results = await searchWeb(userText);
+          // Search must never hold the chat send hostage. Use a hard overall
+          // deadline in addition to per-provider abort timeouts.
+          const results = await Promise.race([
+            searchWeb(userText),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('Search timed out; sending prompt without web results.')), 6500))
+          ]);
           enrichedText += '\n\n[WEB SEARCH RESULTS — use these as current reference material, cite the URLs in your answer, and distinguish sourced facts from inference]\n' + results;
           searchBubble.bubble.innerHTML = '<strong>WEB SEARCH RESULTS ADDED</strong><br/>General web, reference, and scholarly sources were gathered where available. Microchip will compare them and cite links.';
         } catch (searchError) {
@@ -2769,11 +2774,23 @@ function isSessionIdentityCorruption(text) {
     const val = input.value.trim();
     const attachments = pendingAttachments.slice();
     if (!val && !attachments.length) return;
+    // Keep the prompt intact if the access-key gate prevents submission.
+    if (!activeKey) {
+      consentEl.classList.remove('hidden');
+      showLoginError('ENTER AN ACCESS KEY');
+      return;
+    }
     input.value = '';
     input.style.height = '32px';
     pendingAttachments = [];
     renderPendingAttachments();
-    send(val, attachments);
+    send(val, attachments).catch(error => {
+      console.error('[Microchip send handler]', error);
+      loading = false;
+      sendBtn.disabled = false;
+      input.value = val;
+      addMessage('ai', '<span class="error-txt">[ SEND ERROR: ' + escapeHtml(error?.message || 'Unknown error') + ' ]</span>');
+    });
   }
 
   // send on Enter (Shift+Enter = newline)
