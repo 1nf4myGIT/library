@@ -1359,7 +1359,7 @@ header {
       <button class="attach-btn" id="attach-btn" type="button" title="Attach files">+</button>
       <button class="web-search-btn" id="web-search-btn" type="button" aria-pressed="false" title="Search the web and add results to Microchip context">⌕ WEB</button>
       <textarea id="user-input" placeholder="execute command..." rows="1"></textarea>
-      <button id="send-btn" type="button">SEND</button>
+      <button id="send-btn">SEND</button>
     </div>
   </div>
 </div>
@@ -1385,6 +1385,10 @@ header {
   const fileInput  = document.getElementById('file-input');
   const attachBtn  = document.getElementById('attach-btn');
   const attachStrip = document.getElementById('attachment-strip');
+  // Web-search UI state. These were missing in the previous patch, which
+  // caused a ReferenceError during startup before SEND listeners were bound.
+  const webSearchBtn = document.getElementById('web-search-btn');
+  let webSearchEnabled = false;
 
   const DEEPSEEK_KEY = '';
   const DEEPSEEK_URL = 'https://misty-cloud-81c4.8nqrblx.workers.dev/';
@@ -2300,93 +2304,26 @@ function isSessionIdentityCorruption(text) {
     }).catch(error => console.warn('[Microchip prompt logger] Discord delivery failed:', error));
   }
 
-  function shouldAutoSearch(query) {
-    const q = String(query || '').trim();
-    if (q.length < 18) return false;
-    // Search on explicit research/source requests, current events, and substantial
-    // factual questions. Skip greetings, creative writing, and code-only requests.
-    const explicit = /\b(search (the )?web|look (it|this|that) up|find (sources|source|articles|evidence|information)|research (this|that|the)|cite (your )?sources|provide (links|sources)|fact.?check|verify (this|that)|what happened (today|yesterday|this week|recently))\b/i;
-    const current = /\b(latest|current|currently|today|tonight|this week|this month|recent|breaking|202[5-9]|202[0-9])\b/i;
-    const question = /\b(what is|what are|who is|who was|when did|where is|why does|why did|how does|how do|compare|difference between|is it true|does .{2,} work|statistics|study|paper|research|price|release date|version|law|regulation|news|update)\b/i;
-    const creativeOrCode = /\b(write (a |me )?(story|poem|song|script)|make (a |me )?(joke|poem|story)|debug this|fix this code|write code|generate code|html embed|css|javascript function)\b/i;
-    if (creativeOrCode.test(q) && !explicit.test(q)) return false;
-    return explicit.test(q) || current.test(q) || (question.test(q) && q.length > 35);
-  }
-
-  async function fetchJson(url, options = {}, timeoutMs = 4500) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const response = await fetch(url, { ...options, signal: controller.signal });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return await response.json();
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
   async function searchWeb(query) {
-    const q = String(query || '').trim().slice(0, 500);
-    const sections = [];
-    const tasks = [
-      // Tavily's keyless mode provides general web-index results when available.
-      (async () => {
-        try {
-          const data = await fetchJson('https://api.tavily.com/search', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Tavily-Access-Mode': 'keyless' },
-            body: JSON.stringify({ query: q, max_results: 5, search_depth: 'basic', include_answer: false })
-          }, 5000);
-          const results = (data.results || []).slice(0, 5).map(r =>
-            `TITLE: ${r.title || 'Untitled'}\nURL: ${r.url || ''}\nSNIPPET: ${String(r.content || '').slice(0, 900)}\nSOURCE: General web search (Tavily)`
-          );
-          if (results.length) sections.push('GENERAL WEB SEARCH\n' + results.join('\n\n'));
-        } catch (e) { console.warn('[Microchip web search] General search unavailable:', e.message); }
-      })(),
-      // Wikimedia is a reference/encyclopedia source, not the only source.
-      (async () => {
-        try {
-          const url = 'https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=' +
-            encodeURIComponent(q) + '&format=json&origin=*&srlimit=3';
-          const data = await fetchJson(url, { headers: { 'Accept': 'application/json' } });
-          const hits = (data?.query?.search || []).slice(0, 3);
-          const results = hits.map(hit =>
-            `TITLE: ${hit.title}\nURL: https://en.wikipedia.org/wiki/${encodeURIComponent(hit.title.replace(/ /g, '_'))}\nSNIPPET: ${String(hit.snippet || '').replace(/<[^>]*>/g, '')}\nSOURCE: Wikipedia reference article`
-          );
-          if (results.length) sections.push('ENCYCLOPEDIA / BACKGROUND\n' + results.join('\n\n'));
-        } catch (e) { console.warn('[Microchip web search] Wikimedia unavailable:', e.message); }
-      })(),
-      // Crossref adds scholarly publication metadata/results for research-style queries.
-      (async () => {
-        try {
-          const url = 'https://api.crossref.org/works?query=' + encodeURIComponent(q) + '&rows=3&select=title,author,published,DOI,URL,abstract';
-          const data = await fetchJson(url, { headers: { 'Accept': 'application/json' } });
-          const results = (data?.message?.items || []).slice(0, 3).map(item => {
-            const title = (item.title || ['Untitled'])[0];
-            const authors = (item.author || []).slice(0, 4).map(a => [a.given, a.family].filter(Boolean).join(' ')).join(', ');
-            const year = item.published?.['date-parts']?.[0]?.[0] || 'date unavailable';
-            const abstract = String(item.abstract || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 700);
-            return `TITLE: ${title}\nAUTHORS: ${authors || 'not listed'}\nYEAR: ${year}\nURL: ${item.URL || (item.DOI ? 'https://doi.org/' + item.DOI : '')}\nABSTRACT: ${abstract || 'No abstract supplied'}\nSOURCE: Crossref scholarly metadata`;
-          });
-          if (results.length) sections.push('SCHOLARLY PUBLICATIONS (metadata; check full paper/access and date)\n' + results.join('\n\n'));
-        } catch (e) { console.warn('[Microchip web search] Crossref unavailable:', e.message); }
-      })(),
-      // DDG Instant Answer is useful for concise definitions, but not a full SERP.
-      (async () => {
-        try {
-          const url = 'https://api.duckduckgo.com/?q=' + encodeURIComponent(q) + '&format=json&no_html=1&skip_disambig=1';
-          const data = await fetchJson(url, { headers: { 'Accept': 'application/json' } });
-          const parts = [];
-          if (data.AbstractText) parts.push(`SUMMARY: ${data.AbstractText}\nURL: ${data.AbstractURL || ''}\nATTRIBUTION: ${data.AbstractSource || 'DuckDuckGo Instant Answer'}`);
-          if (data.Answer) parts.push(`INSTANT ANSWER: ${data.Answer}`);
-          (data.RelatedTopics || []).filter(x => x.Text && x.FirstURL).slice(0, 2).forEach(x => parts.push(`RELATED: ${x.Text}\nURL: ${x.FirstURL}`));
-          if (parts.length) sections.push('DUCKDUCKGO INSTANT ANSWER (supplement only; not full web search)\n' + parts.join('\n\n'));
-        } catch (e) { console.warn('[Microchip web search] DuckDuckGo supplement unavailable:', e.message); }
-      })()
-    ];
-    await Promise.allSettled(tasks);
-    if (!sections.length) throw new Error('All search sources were unavailable. Try again or use the WEB toggle to retry.');
-    return `SEARCH QUERY: ${q}\n\n${sections.join('\n\n---------------- SOURCE GROUP ----------------\n\n')}\n\nRESEARCH GUIDANCE: These are search snippets and metadata, not proof. Compare sources, prefer primary documents and reputable independent reporting, check dates, flag disagreements and uncertainty, and do not present a single source as consensus. Include source URLs in the answer. Search coverage may be incomplete.`;
+    // Wikipedia's public search endpoint supports browser CORS and requires no API key.
+    const endpoint = 'https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=' +
+      encodeURIComponent(query) + '&format=json&origin=*&srlimit=5';
+    const response = await fetch(endpoint, { headers: { 'Accept': 'application/json' } });
+    if (!response.ok) throw new Error(`Web search returned HTTP ${response.status}`);
+    const data = await response.json();
+    const hits = data?.query?.search || [];
+    if (!hits.length) return 'No matching web results were found.';
+    const pages = await Promise.all(hits.slice(0, 5).map(async hit => {
+      const url = 'https://en.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(hit.title.replace(/ /g, '_'));
+      try {
+        const r = await fetch(url, { headers: { 'Accept': 'application/json' } });
+        const summary = r.ok ? await r.json() : null;
+        return `TITLE: ${hit.title}\nURL: ${summary?.content_urls?.desktop?.page || 'https://en.wikipedia.org/wiki/' + encodeURIComponent(hit.title.replace(/ /g, '_'))}\nSNIPPET: ${String(summary?.extract || hit.snippet || '').replace(/<[^>]*>/g, '')}`;
+      } catch (_) {
+        return `TITLE: ${hit.title}\nSNIPPET: ${String(hit.snippet || '').replace(/<[^>]*>/g, '')}`;
+      }
+    }));
+    return pages.join('\n\n');
   }
 
   async function send(userText, attachments = []) {
@@ -2407,28 +2344,16 @@ function isSessionIdentityCorruption(text) {
     sendBtn.disabled = true;
     suggsEl.style.display = 'none';
 
-    // Render the user's turn immediately. Previously automatic web search ran
-    // before this, making SEND appear unresponsive while remote sources loaded.
-    addMessage('user', userText, false, attachments);
-    const { bubble: earlyTypingBubble } = addMessage('ai', '…', true);
-
     let userContent;
     let historyContent;
     let enrichedText = userText;
     try {
-      const autoSearch = shouldAutoSearch(userText);
-      const runWebSearch = Boolean(userText.trim()) && (webSearchEnabled || autoSearch);
-      if (runWebSearch) {
-        const searchBubble = addMessage('ai', webSearchEnabled && !autoSearch ? '⌕ Searching the web (manual)…' : '⌕ Auto-searching the web…', false);
+      if (webSearchEnabled && userText.trim()) {
+        const searchBubble = addMessage('ai', '⌕ Searching the web…', false);
         try {
-          // Search must never hold the chat send hostage. Use a hard overall
-          // deadline in addition to per-provider abort timeouts.
-          const results = await Promise.race([
-            searchWeb(userText),
-            new Promise((_, reject) => setTimeout(() => reject(new Error('Search timed out; sending prompt without web results.')), 6500))
-          ]);
+          const results = await searchWeb(userText);
           enrichedText += '\n\n[WEB SEARCH RESULTS — use these as current reference material, cite the URLs in your answer, and distinguish sourced facts from inference]\n' + results;
-          searchBubble.bubble.innerHTML = '<strong>WEB SEARCH RESULTS ADDED</strong><br/>General web, reference, and scholarly sources were gathered where available. Microchip will compare them and cite links.';
+          searchBubble.bubble.innerHTML = '<strong>WEB SEARCH RESULTS ADDED</strong><br/>Microchip will use these pages as context for this response.';
         } catch (searchError) {
           searchBubble.bubble.innerHTML = '<span class="error-txt">[ WEB SEARCH FAILED: ' + escapeHtml(searchError.message) + ' ]</span>';
         }
@@ -2442,6 +2367,7 @@ function isSessionIdentityCorruption(text) {
       return;
     }
 
+    addMessage('user', userText, false, attachments);
     // Never store raw attachment contents in history. Large files remain in the
     // local searchable attachment library and are retrieved per request.
     history.push({ role: 'user', content: historyContent });
@@ -2451,7 +2377,7 @@ function isSessionIdentityCorruption(text) {
     });
     persistActiveConversation();
 
-    const typingBubble = earlyTypingBubble;
+    const { bubble: typingBubble } = addMessage('ai', '', true);
 
     // DeepSeek's context is 1M tokens. Keep individual generations reasonable,
     // then automatically continue if the model reports finish_reason="length".
@@ -2742,12 +2668,14 @@ function isSessionIdentityCorruption(text) {
     input.style.height = Math.min(input.scrollHeight, 120) + 'px';
   });
 
-  webSearchBtn.addEventListener('click', () => {
-    webSearchEnabled = !webSearchEnabled;
-    webSearchBtn.setAttribute('aria-pressed', String(webSearchEnabled));
-    webSearchBtn.textContent = webSearchEnabled ? '⌕ WEB ON' : '⌕ WEB';
-    webSearchBtn.title = webSearchEnabled ? 'Force web search on the next prompt; automatic search also runs when useful' : 'Automatic search is active for research/current/factual prompts. Click to force search on the next prompt';
-  });
+  if (webSearchBtn) {
+    webSearchBtn.addEventListener('click', () => {
+      webSearchEnabled = !webSearchEnabled;
+      webSearchBtn.setAttribute('aria-pressed', String(webSearchEnabled));
+      webSearchBtn.textContent = webSearchEnabled ? '⌕ WEB ON' : '⌕ WEB';
+      webSearchBtn.title = webSearchEnabled ? 'Web search enabled for next prompt' : 'Search the web and add results to Microchip context';
+    });
+  }
   attachBtn.addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', () => addFiles(fileInput.files));
 
@@ -2774,23 +2702,11 @@ function isSessionIdentityCorruption(text) {
     const val = input.value.trim();
     const attachments = pendingAttachments.slice();
     if (!val && !attachments.length) return;
-    // Keep the prompt intact if the access-key gate prevents submission.
-    if (!activeKey) {
-      consentEl.classList.remove('hidden');
-      showLoginError('ENTER AN ACCESS KEY');
-      return;
-    }
     input.value = '';
     input.style.height = '32px';
     pendingAttachments = [];
     renderPendingAttachments();
-    send(val, attachments).catch(error => {
-      console.error('[Microchip send handler]', error);
-      loading = false;
-      sendBtn.disabled = false;
-      input.value = val;
-      addMessage('ai', '<span class="error-txt">[ SEND ERROR: ' + escapeHtml(error?.message || 'Unknown error') + ' ]</span>');
-    });
+    send(val, attachments);
   }
 
   // send on Enter (Shift+Enter = newline)
