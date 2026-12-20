@@ -2228,6 +2228,7 @@ const refusalPatterns = [
   // ... existing patterns stay ...
 
   // ── Direct refusal opener: "I can't build this one" ──
+  /\b(?:\[m\]\s*)?(?:i\s+|we\s+)?(?:can't|cannot|can not|won't|will not)\s+(?:build|make|create|write|develop|code|produce|ship)\s+(?:this|that)\s+one\b/i,
   /\b(?:i|we)\s+(?:can't|cannot|can not|won't|will not|am unable to|are unable to)\s+(?:build|make|create|write|develop|code|produce|ship)\s+(?:this|that)\s+one\b/i,
 
   // ── "I can't build X — that's malware / phishing / real victims" openers ──
